@@ -1,0 +1,58 @@
+=== XRT EXAMINE ===
+System Configuration
+  OS Name              : Linux
+  Release              : 7.0.0-30-generic
+  Machine              : x86_64
+  CPU Cores            : 16
+  Memory               : 31267 MB
+  Distribution         : Ubuntu 26.04.1 LTS
+  GLIBC                : 2.43
+  Model                : 82Y5
+  BIOS Vendor          : LENOVO
+  BIOS Version         : MACN38WW
+  Processor            : AMD Ryzen 7 7840HS with Radeon 780M Graphics
+
+XRT
+  Version              : 2.21.75
+  virtio-pci Version   : 7.0.0-30-generic
+  amdxdna Version      : 7.0.0-30-generic
+  NPU Firmware Version : 1.5.5.391
+
+Device(s) Present
+|BDF             |Name          |
+|----------------|--------------|
+|[0000:07:00.1]  |RyzenAI-npu1  |
+
+=== NPU VALIDATION ===
+Validate Device           : [0000:07:00.1]
+    Platform              : RyzenAI-npu1
+    Power Mode            : Performance
+-------------------------------------------------------------------------------
+Test 1 [0000:07:00.1]     : latency
+
+    Details               : Average latency: 128.0 us
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Test 2 [0000:07:00.1]     : throughput
+
+    Details               : Average throughput: 17823.0 op/s
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Validation completed. Please run the command '--verbose' option for more details
+=== NPU KERNEL LOG ===
+[    0.000000] Command line: BOOT_IMAGE=/casper/vmlinuz pci=realloc=on modprobe.blacklist=amdxdna --- quiet splash
+[    0.025336] Kernel command line: BOOT_IMAGE=/casper/vmlinuz pci=realloc=on modprobe.blacklist=amdxdna --- quiet splash
+[    0.761464] pci 0000:07:00.1: [1022:1502] type 00 class 0x118000 PCIe Endpoint
+[    0.761498] pci 0000:07:00.1: BAR 0 [mem 0x00000000-0x0007ffff]
+[    0.761501] pci 0000:07:00.1: BAR 1 [mem 0x00000000-0x00001fff]
+[    0.761503] pci 0000:07:00.1: BAR 2 [mem 0x00000000-0x0003ffff 64bit pref]
+[    0.761506] pci 0000:07:00.1: BAR 4 [mem 0x00000000-0x0003ffff]
+[    0.761512] pci 0000:07:00.1: enabling Extended Tags
+[    0.822483] pci 0000:07:00.1: BAR 0 [mem 0xc1d00000-0xc1d7ffff]: assigned
+[    0.822491] pci 0000:07:00.1: BAR 2 [mem 0x860200000-0x86023ffff 64bit pref]: assigned
+[    0.822506] pci 0000:07:00.1: BAR 4 [mem 0xc1d80000-0xc1dbffff]: assigned
+[    0.822509] pci 0000:07:00.1: BAR 1 [mem 0xc1dc0000-0xc1dc1fff]: assigned
+[    0.824799] pci 0000:07:00.1: Adding to iommu group 28
+[  274.489613] amdxdna 0000:07:00.1: [drm] Load firmware amdnpu/1502_00/npu_7.sbin
+[  274.489627] amdxdna 0000:07:00.1: enabling device (0000 -> 0002)
+[  274.606274] [drm] Initialized amdxdna_accel_driver 0.7.0 for 0000:07:00.1 on minor 0

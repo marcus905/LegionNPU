@@ -1,0 +1,13 @@
+build/
+*.obj
+*.efi
+__pycache__/
+*.xclbin
+*.insts
+*.acpi
+*.aml
+*.fd
+*.dsl
+*.bin
+/DSDT
+/IVRS

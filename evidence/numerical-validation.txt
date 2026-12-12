@@ -1,0 +1,37 @@
+=== LegionNPU Numerical Validation ===
+Device: 0000:07:00.1
+Operation: INT16 x INT16 -> INT32 GEMM
+Matrix dimensions: 256 256
+gemm.xclbin 29fa6a26b1cfb298411d5ac2fc7b716d089b9a4d8599cc0031a4aa7de9ab7102
+gemm.insts ba4dc76dbeb00567508716be53044111591791f63394d3fb50f38d157a8492d8
+Available kernels: ['MLIR_AIE']
+
+TEST: Identity
+NPU completion state: ert_cmd_state.ERT_CMD_STATE_COMPLETED
+Matching elements: 65536 / 65536
+Maximum absolute error: 0
+NPU result checksum: 64bb39e78463fa34f43083bebc7b12606f6202887ba5200e9fb1e76a803e7aeb
+CPU reference checksum: 64bb39e78463fa34f43083bebc7b12606f6202887ba5200e9fb1e76a803e7aeb
+Dispatch + wait: 1.320 ms
+RESULT: PASSED
+
+TEST: Random signed
+NPU completion state: ert_cmd_state.ERT_CMD_STATE_COMPLETED
+Matching elements: 65536 / 65536
+Maximum absolute error: 0
+NPU result checksum: b6158449819060b26bd91a3adebb34b43cbf9dc11ffd612f4a4737a65a130cc5
+CPU reference checksum: b6158449819060b26bd91a3adebb34b43cbf9dc11ffd612f4a4737a65a130cc5
+Dispatch + wait: 0.920 ms
+RESULT: PASSED
+
+TEST: Constant
+NPU completion state: ert_cmd_state.ERT_CMD_STATE_COMPLETED
+Matching elements: 65536 / 65536
+Maximum absolute error: 0
+NPU result checksum: 388b27bb53fbebb51fabbf239a166b5318d71cdfaeedc56a26d88e4e4bcea751
+CPU reference checksum: 388b27bb53fbebb51fabbf239a166b5318d71cdfaeedc56a26d88e4e4bcea751
+Dispatch + wait: 0.918 ms
+RESULT: PASSED
+
+ALL NUMERICAL TESTS PASSED
+Total verified elements: 196608

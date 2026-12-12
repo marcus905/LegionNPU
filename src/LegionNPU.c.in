@@ -1,0 +1,319 @@
+/* LegionNPU 0.0.3-dev: experimental, model-locked Ubuntu chainloader.
+ * Based on NpuMmioTest hardware-tested sequence. No GNVS writes, NVRAM changes,
+ * firmware flashing, PSP commands or explicit DMA. OS handoff untested.
+ * All firmware and OS ownership assumptions require validation on real hardware.
+ */
+typedef unsigned long long U64; typedef unsigned int U32; typedef unsigned short U16; typedef U16 CHAR16;
+typedef U64 EFI_STATUS; typedef void *EFI_HANDLE;
+#define EFIAPI __attribute__((ms_abi))
+#define ERR(n) (0x8000000000000000ULL | (n))
+typedef struct {U64 Signature; U32 Revision, HeaderSize, CRC32, Reserved;} EFI_TABLE_HEADER;
+typedef struct OUT OUT; struct OUT {void *Reset; EFI_STATUS (EFIAPI *OutputString)(OUT *, CHAR16 *);};
+typedef struct {U16 ScanCode; CHAR16 UnicodeChar;} KEY;
+typedef struct IN IN; struct IN {EFI_STATUS (EFIAPI *Reset)(IN *, unsigned char); EFI_STATUS (EFIAPI *ReadKeyStroke)(IN *, KEY *); void *WaitForKey;};
+typedef struct {EFI_TABLE_HEADER Hdr; CHAR16 *FirmwareVendor; U32 FirmwareRevision; EFI_HANDLE ConsoleInHandle; IN *ConIn; EFI_HANDLE ConsoleOutHandle; OUT *ConOut; EFI_HANDLE ErrHandle; void *Err; void *Runtime; void *Boot; U64 Count; void *Tables;} EFI_SYSTEM_TABLE;
+_Static_assert(__builtin_offsetof(EFI_SYSTEM_TABLE,ConOut)==64,"UEFI layout");
+static void out32(U16 p,U32 v){__asm__ volatile("outl %0,%1"::"a"(v),"Nd"(p):"memory");}
+static U32 in32(U16 p){U32 v;__asm__ volatile("inl %1,%0":"=a"(v):"Nd"(p):"memory");return v;}
+static U32 cfg_r(U32 a){out32(0xcf8,a);return in32(0xcfc);}
+static void cfg_w(U32 a,U32 v){out32(0xcf8,a);out32(0xcfc,v);}
+#define IDX 0x800000b8u
+#define DAT 0x800000bcu
+static void say(OUT *o,CHAR16 *s){o->OutputString(o,s);}
+static void hex(OUT *o,U32 v){CHAR16 b[11];b[0]='0';b[1]='x';for(U32 i=0;i<8;i++){U32 n=(v>>(28-4*i))&15;b[i+2]=(CHAR16)(n<10?'0'+n:'A'+n-10);}b[10]=0;say(o,b);}
+static void line(OUT *o,CHAR16 *s,U32 v){say(o,s);hex(o,v);say(o,L"\r\n");}
+static U64 msr(U32 i){U32 l,h;__asm__ volatile("rdmsr":"=a"(l),"=d"(h):"c"(i));return ((U64)h<<32)|l;}
+static void cpuid(U32 leaf,U32 *a,U32 *b,U32 *c,U32 *d){__asm__ volatile("cpuid":"=a"(*a),"=b"(*b),"=c"(*c),"=d"(*d):"a"(leaf),"c"(0));}
+static int select_smn(U32 a){cfg_w(IDX,a);return cfg_r(IDX)==a;}
+static int read_smn(U32 a,U32 *v){U32 cf=in32(0xcf8),old=cfg_r(IDX);int ok=0;if(old!=0xffffffffu){if(select_smn(a)){*v=cfg_r(DAT);ok=1;}if(!select_smn(old))ok=0;}out32(0xcf8,cf);return ok;}
+/* Check the known disabled state, matching all three original probe outputs. */
+static int baseline(void){U32 cf=in32(0xcf8),h=cfg_r(0x80000000),b=cfg_r(0x80004200),bus=cfg_r(0x80004218),tom=cfg_r(0x80000090),ep=cfg_r(0x80070100);out32(0xcf8,cf);
+ if(h!=0x14e81022u||b!=0x14eb1022u||bus!=0x00070700u||tom!=0xc0000000u||ep!=0xffffffffu)return 0;
+ if(msr(0xc0010010)!=0x740000ULL||msr(0xc001001a)!=0xc0000000ULL||msr(0xc001001d)!=0x840000000ULL)return 0;
+ const U32 a[]={0x5d978,0x1013a008,0x10135200,0x13b10064,0x13b10068,0x13b10138,0x18e00210,0x18e0021c,0x18e00220,0x18e0022c};
+ const U32 e[]={0x9b80a324,0x0079017f,0x00001502,0x40000001,8,0,0,0,0,0};
+ for(U32 i=0;i<10;i++){U32 v;if(!read_smn(a[i],&v)||v!=e[i])return 0;}return 1;}
+
+#define BRIDGE_CMD 0x80004204u
+#define EP_ID 0x80070100u
+#define EP_CMD 0x80070104u
+static U32 pci_read(U32 a){U32 cf=in32(0xcf8),v=cfg_r(a);out32(0xcf8,cf);return v;}
+static void out16(U16 p,U16 v){__asm__ volatile("outw %0,%1"::"a"(v),"Nd"(p):"memory");}
+static U16 bridge_cmd(void){return (U16)pci_read(BRIDGE_CMD);}
+/* 16-bit command write avoids writing W1C status bits in the high half. */
+static int set_bridge_cmd(U16 expected,U16 v){U32 cf=in32(0xcf8);int ok=0;
+ if(cfg_r(0x80004200)==0x14eb1022u && (U16)cfg_r(BRIDGE_CMD)==expected){out32(0xcf8,BRIDGE_CMD);out16(0xcfc,v);ok=((U16)cfg_r(BRIDGE_CMD)==v);}
+ out32(0xcf8,cf);return ok;}
+static const U32 addr[5]={0x18e00210u,0x18e0021cu,0x18e00220u,0x10135200u,0x1013a008u};
+static const U32 orig[5]={0,0,0,0x00001502u,0x0079017fu};
+static const U32 want[5]={0xc0000000u,0x40000001u,8u,0x10001502u,0x0079037fu};
+/* Only write the exact allowed forward/reverse pairs, never an unknown value. */
+static int smn_change(U32 i,int reverse,U32 *observed){U32 cf=in32(0xcf8),old=cfg_r(IDX),v;int ok=0;
+ if(i>=5||old==0xffffffffu)goto end;
+ if(!select_smn(addr[i]))goto selector;
+ v=cfg_r(DAT);*observed=v;
+ if(reverse && v==orig[i]){ok=1;goto selector;}
+ if(v!=(reverse?want[i]:orig[i]))goto selector;
+ cfg_w(DAT,reverse?orig[i]:want[i]);*observed=cfg_r(DAT);
+ ok=(*observed==(reverse?orig[i]:want[i]));
+ selector: if(!select_smn(old))ok=0;
+ end: out32(0xcf8,cf);return ok;}
+static int ep_safe(U16 isolated){return isolated==0 && bridge_cmd()==0 && pci_read(EP_ID)==0x15021022u && (pci_read(EP_CMD)&0xffffu)==0;}
+static void pci_write(U32 a,U32 v){U32 cf=in32(0xcf8);cfg_w(a,v);out32(0xcf8,cf);}
+/* PI DXE services ABI, matching NpuResourceAudit. */
+typedef struct {U32 a; U16 b,c; unsigned char d[8];} GUID;
+typedef struct {GUID id; void *table;} CT;
+typedef struct {U64 base,len,cap,attr; U32 type; EFI_HANDLE image,device;} GCD;
+typedef struct {EFI_TABLE_HEADER h; void *Add;
+ EFI_STATUS (EFIAPI *Allocate)(U32,U32,U64,U64,U64*,EFI_HANDLE,EFI_HANDLE);
+ EFI_STATUS (EFIAPI *Free)(U64,U64); void *Remove;
+ EFI_STATUS (EFIAPI *Get)(U64,GCD*); } DXE;
+_Static_assert(__builtin_offsetof(EFI_SYSTEM_TABLE,Tables)==112 && __builtin_offsetof(DXE,Get)==56 && sizeof(GCD)==56,"PI ABI");
+static const GUID dxe_guid={0x05ad34ba,0x6f02,0x4214,{0x95,0x2e,0x4d,0xa0,0x39,0x8e,0x2b,0xb9}};
+static const U64 bases[2]={0xc1e00000ULL,0x8220800000ULL};
+#define LEN 0x100000ULL
+static DXE *get_dxe(EFI_SYSTEM_TABLE *st){
+ CT *t=(CT*)st->Tables; if(!t||st->Count>4096)return 0;
+ for(U64 i=0;i<st->Count;i++){int eq=1;for(U32 j=0;j<16;j++)if(((unsigned char*)&t[i].id)[j]!=((const unsigned char*)&dxe_guid)[j])eq=0;
+ if(eq){DXE *d=(DXE*)t[i].table;if(d&&d->h.Signature==0x565245535f455844ULL&&d->h.HeaderSize>=64&&d->Allocate&&d->Free&&d->Get)return d;}}
+ return 0;
+}
+/* Re-read exact DF broadcast routing through root bridge I/O (extended PCI config). */
+typedef struct {EFI_TABLE_HEADER h; void *skip0[6]; EFI_STATUS (EFIAPI *FreePool)(void *); void *skip1[9]; EFI_STATUS (EFIAPI *HandleProtocol)(EFI_HANDLE,GUID*,void**); void *skip2[19]; EFI_STATUS (EFIAPI *LocateHandleBuffer)(U32,GUID*,void*,U64*,EFI_HANDLE**);} BS;
+typedef struct RB RB; struct RB {void *skip0[3]; EFI_STATUS (EFIAPI *MemRead)(RB*,U32,U64,U64,void*); void *skip_mem[3]; EFI_STATUS (EFIAPI *PciRead)(RB*,U32,U64,U64,void*); void *skip1[10]; U32 segment;};
+_Static_assert(__builtin_offsetof(BS,LocateHandleBuffer)==312 && __builtin_offsetof(RB,segment)==144,"RB ABI");
+static GUID rbg={0x2f707ebb,0x4a1a,0x11d4,{0x9a,0x38,0,0x90,0x27,0x3f,0xc1,0x4d}};
+static int fabric_ok(EFI_SYSTEM_TABLE *st,RB **root){BS *b=(BS*)st->Boot; EFI_HANDLE *hs=0; U64 n=0; int ok=0;
+ if(!b||!b->LocateHandleBuffer||!b->HandleProtocol||!b->FreePool)return 0;
+ if(b->LocateHandleBuffer(2,&rbg,0,&n,&hs)||!hs)return 0;
+ if(n<=64)for(U64 i=0;i<n;i++){RB *r=0; U32 v=0;
+ if(b->HandleProtocol(hs[i],&rbg,(void**)&r)||!r||r->segment||!r->PciRead)continue;
+ if(r->PciRead(r,2,0,1,&v)||v!=0x14e81022u)continue;
+ if(r->PciRead(r,2,24ULL<<16,1,&v)||v!=0x14f01022u)continue;
+ const U32 offs[6]={0xd80,0xd84,0xd88,0xd90,0xd94,0xd98};
+ const U32 vals[6]={0xc000,0xdfff,0x130003,0x84000,0x82ffff,0x130003};
+ ok=1;for(U32 j=0;j<6;j++){if(r->PciRead(r,2,((U64)offs[j]<<32)|(24ULL<<16),1,&v)||v!=vals[j]){ok=0;break;}}
+ if(ok&&r->MemRead){*root=r;break;} ok=0;}
+ b->FreePool(hs);return ok;}
+static int owns(DXE *d,U64 base,EFI_HANDLE owner){GCD g;if(d->Get(base,&g))return 0;
+ return g.type==3 && g.base<=base && g.len>=LEN && base-g.base<=g.len-LEN && g.image==owner && !g.device;}
+static void status64(OUT *o,CHAR16 *k,U64 v){say(o,k);hex(o,(U32)(v>>32));say(o,L":");hex(o,(U32)v);say(o,L"\r\n");}
+static int reserve(DXE *d,EFI_HANDLE image,U32 *held,EFI_STATUS *rs){
+ if(!d||!owns(d,bases[0],0)||!owns(d,bases[1],0))return 0;
+ for(U32 i=0;i<2;i++){U64 a=bases[i];rs[i]=d->Allocate(2,3,20,LEN,&a,image,0);if(rs[i])return 0;
+ /* Exact-address allocation is required by contract. If it violates the contract,
+  * do not assume the reservation is ours at the requested address. */
+ if(a!=bases[i]){*held|=0x80000000u;return 0;}*held|=1u<<i;if(!owns(d,a,image))return 0;}
+ return 1;
+}
+static int release(DXE *d,EFI_HANDLE image,U32 held,EFI_STATUS *fs){int ok=!(held&0x80000000u);
+ for(U32 j=2;j>0;j--){U32 i=j-1;if(!(held&(1u<<i)))continue;
+ if(!owns(d,bases[i],image)){ok=0;continue;}fs[i]=d->Free(bases[i],LEN);if(fs[i]||!owns(d,bases[i],0))ok=0;}return ok;}
+/* Program only while both command registers are zero. The only MMIO access is
+ * the public Phoenix PSP status register (BAR0 + 0x100a0), defined by Linux
+ * drivers/accel/amdxdna/npu1_regs.c. No MMIO write or PSP command. */
+static int set_ep_cmd(U16 expected,U16 v){U32 cf=in32(0xcf8);int ok=0;
+ if(cfg_r(EP_ID)==0x15021022u && (U16)cfg_r(EP_CMD)==expected){out32(0xcf8,EP_CMD);out16(0xcfc,v);ok=((U16)cfg_r(EP_CMD)==v);}
+ out32(0xcf8,cf);return ok;}
+typedef struct {U32 stage, value, ep_on, bridge_on, ep_off, bridge_off; EFI_STATUS status;} MMIO_RESULT;
+/* No bus mastering. If decoding cannot be disabled, do not change BARs or
+ * release reservations. User must power off. */
+static int mmio_once(RB *root,MMIO_RESULT *m){
+ if(!root||!root->MemRead||!ep_safe(0))return 0;
+ m->stage=1;
+ if(!set_ep_cmd(0,2))goto disable;
+ m->ep_on=(U16)pci_read(EP_CMD);
+ if(m->ep_on!=2)goto disable;
+ m->stage=2;
+ if(!set_bridge_cmd(0,2))goto disable;
+ m->bridge_on=bridge_cmd();
+ if(m->bridge_on!=2 || (U16)pci_read(EP_CMD)!=2 || pci_read(EP_ID)!=0x15021022u)goto disable;
+ m->stage=3;
+ /* UEFI root bridge service may reject addresses outside its reported allocation.
+  * Do not bypass it. A hardware access may hang despite this interface. */
+ m->status=root->MemRead(root,2,0xc1e100a0ULL,1,&m->value);
+ m->stage=4;
+ disable:
+ m->bridge_off=bridge_cmd();
+ if(m->bridge_off==2){set_bridge_cmd(2,0);m->bridge_off=bridge_cmd();}
+ if(m->bridge_off!=0)return 0;
+ m->ep_off=(U16)pci_read(EP_CMD);
+ if(m->ep_off==2){set_ep_cmd(2,0);m->ep_off=(U16)pci_read(EP_CMD);}
+ return m->ep_off==0 && ep_safe(0);
+}
+static const U32 bar_want[6]={0xc1e00000u,0xc1ec0000u,0x2080000cu,0x82u,0xc1e80000u,0};
+static const U32 win_off[4]={0x20,0x24,0x28,0x2c};
+static const U32 win_want[4]={0xc1e0c1e0u,0x20812081u,0x82u,0x82u};
+static int assign_restore(U16 isolated,const U32 *old,const U32 *bridge,U32 *br,U32 *wr,U32 *count,int *restored,RB *root,MMIO_RESULT *m,int keep){
+ U32 bt=0,wt=0;int ok=0;*restored=0;
+ if(!ep_safe(isolated))return 0;
+ for(U32 i=0;i<6;i++)if(pci_read(EP_ID+0x10+4*i)!=old[i])return 0;
+ for(U32 i=0;i<4;i++)if(pci_read(0x80004200u+win_off[i])!=bridge[win_off[i]/4])return 0;
+ for(U32 i=0;i<6;i++){if(i==5)continue;if(!ep_safe(isolated))goto restore;bt|=1u<<i;pci_write(EP_ID+0x10+4*i,bar_want[i]);}
+ /* Prefetchable upper dwords before lower window; all decoding stays off. */
+ const U32 order[4]={2,3,1,0};
+ for(U32 j=0;j<4;j++){U32 i=order[j];if(!ep_safe(isolated))goto restore;wt|=1u<<i;pci_write(0x80004200u+win_off[i],win_want[i]);}
+ ok=ep_safe(isolated);
+ for(U32 i=0;i<6;i++){br[i]=pci_read(EP_ID+0x10+4*i);if(br[i]!=bar_want[i])ok=0;else (*count)++;}
+ for(U32 i=0;i<4;i++){wr[i]=pci_read(0x80004200u+win_off[i]);if(wr[i]!=win_want[i])ok=0;else (*count)++;}
+ if(ok){if(!mmio_once(root,m))return 0; if(m->stage!=4||m->status||m->value!=0x80000000u)ok=0;}
+ if(ok&&keep)return 1;
+ restore:
+ if(!ep_safe(isolated))return 0;
+ for(U32 i=0;i<4;i++){if(wt&(1u<<i))pci_write(0x80004200u+win_off[i],bridge[win_off[i]/4]);}
+ for(U32 j=6;j>0;j--){U32 i=j-1;if(bt&(1u<<i))pci_write(EP_ID+0x10+4*i,old[i]);}
+ for(U32 i=0;i<6;i++)if(pci_read(EP_ID+0x10+4*i)!=old[i])return 0;
+ for(U32 i=0;i<4;i++)if(pci_read(0x80004200u+win_off[i])!=bridge[win_off[i]/4])return 0;
+ if(!ep_safe(isolated))return 0;*restored=1;return ok;
+}
+static int topology(void){if(!baseline()||pci_read(0x80070000)!=0x14ec1022u)return 0;
+ for(U32 i=2;i<8;i++)if(pci_read(0x80070000u+(i<<8))!=0xffffffffu)return 0;
+ return 1;}
+/* New handoff code. No GNVS writes. Linux owns final PCI allocation.
+ * All hardware writes reuse the previously tested sequence. */
+typedef unsigned char U8;
+typedef struct { EFI_TABLE_HEADER h; void *p[44]; } BOOT2;
+typedef EFI_STATUS (EFIAPI *HP)(EFI_HANDLE,GUID*,void**);
+typedef EFI_STATUS (EFIAPI *LP)(GUID*,void*,void**);
+typedef EFI_STATUS (EFIAPI *LH)(U32,GUID*,void*,U64*,EFI_HANDLE**);
+typedef EFI_STATUS (EFIAPI *FP)(void*);
+typedef EFI_STATUS (EFIAPI *AP)(U32,U64,void**);
+typedef EFI_STATUS (EFIAPI *LOAD)(U8,EFI_HANDLE,void*,void*,U64,EFI_HANDLE*);
+typedef EFI_STATUS (EFIAPI *START)(EFI_HANDLE,U64*,CHAR16**);
+typedef EFI_STATUS (EFIAPI *UNLOAD)(EFI_HANDLE);
+typedef EFI_STATUS (EFIAPI *MAP)(U64*,void*,U64*,U64*,U32*);
+#define BFN(b,i,T) ((T)((b)->p[i]))
+static GUID acpi2g={0x8868e871,0xe4f1,0x11d3,{0xbc,0x22,0,0x80,0xc7,0x3c,0x88,0x81}};
+static GUID smbpg={0x03583ff6,0xcb36,0x4940,{0x94,0x7e,0xb9,0xb3,0x9f,0x4a,0xfa,0xf7}};
+static GUID fsg={0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static GUID dpg={0x09576e91,0x6d3f,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static GUID lig={0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static int eq(const void *p,const void *q,U64 n){const U8 *a=p,*b=q;while(n--)if(*a++!=*b++)return 0;return 1;}
+static U64 le(const U8 *p,U32 n){U64 v=0;for(U32 i=0;i<n;i++)v|=(U64)p[i]<<(8*i);return v;}
+static U64 vle(const volatile U8 *p,U32 n){U64 v=0;for(U32 i=0;i<n;i++)v|=(U64)p[i]<<(8*i);return v;}
+static int checksum(const U8 *p,U64 n){U8 sum=0;while(n--)sum+=*p++;return sum==0;}
+static void *ct_get(EFI_SYSTEM_TABLE *st,GUID *g){CT *t=st->Tables;if(!t||st->Count>4096)return 0;for(U64 i=0;i<st->Count;i++)if(eq(&t[i].id,g,16))return t[i].table;return 0;}
+static int table_ok(const U8 *p,const char *sig,U32 min,U32 max){if(!p||!eq(p,sig,4))return 0;U64 n=le(p+4,4);return n>=min&&n<=max&&checksum(p,n);}
+static const U8 *xs_find(const U8 *x,const char *sig){U64 n=le(x+4,4);const U8 *found=0;for(U64 i=36;i+8<=n;i+=8){const U8 *p=(const U8*)le(x+i,8);if(p&&eq(p,sig,4)){if(found)return 0;found=p;}}return found;}
+/* Verify memory containing the live operation region is ACPI NVS, not an arbitrary address. */
+static int nvs_ok(BOOT2 *b,U64 addr,U64 len){U64 n=0,key=0,ds=0;U32 ver=0;void *p=0;MAP map=BFN(b,4,MAP);AP alloc=BFN(b,5,AP);FP freep=BFN(b,6,FP);int ok=0;
+ if(map(&n,0,&key,&ds,&ver)!=ERR(5)||n>0x100000||ds<40||ds>256)return 0;
+ n+=16*ds;if(alloc(4,n,&p)||!p)return 0;
+ if(!map(&n,p,&key,&ds,&ver)&&ds>=40&&ds<=256&&n%ds==0)for(U64 i=0;i<n;i+=ds){U8 *d=(U8*)p+i;U64 base=le(d+8,8),pages=le(d+24,8);if(le(d,4)==10&&pages<=0xfffffffffffffULL&&addr>=base&&len<=pages*4096&&addr-base<=pages*4096-len){ok=1;break;}}
+ freep(p);return ok;}
+/* SMBIOS protocol, not hardcoded NVRAM or physical SMBIOS pointer. */
+typedef struct {void *skip[3]; EFI_STATUS (EFIAPI *GetNext)(void*,U16*,U8*,U8**,EFI_HANDLE*);} SMB;
+static int smb_string(U8 *rec,U32 idx,const char *s){if(!rec||rec[1]<6||rec[1]>128||!idx)return 0;U8 *p=rec+rec[1];U32 left=1024;while(idx>1&&left&&*p){while(left&&*p){p++;left--;}if(!left)return 0;p++;left--;idx--;}
+ if(idx!=1||!left)return 0;while(left&&*s&&*p==(U8)*s){p++;s++;left--;}return left&&!*s&&!*p;}
+static int model_ok(BOOT2 *b){SMB *p=0;if(BFN(b,37,LP)(&smbpg,0,(void**)&p)||!p||!p->GetNext)return 0;for(U8 t=0;t<2;t++){U16 h=0xfffe;U8 *r=0,tt=t;if(p->GetNext(p,&h,&tt,&r,0)||!r||r[0]!=t||r[1]<6)return 0;if(t==0){if(!smb_string(r,r[5],"MACN38WW"))return 0;}else if(!smb_string(r,r[5],"82Y5"))return 0;}return 1;}
+/* Exact reference AML byte ranges, from the supplied DSDT, excluding the relocatable GNVS base. */
+/* @LOCAL_ACPI_REFERENCES@ */
+typedef struct {volatile U8 *p; U64 mm64,lowbase,lowlen,hbase[2],hmax[2],hlen[2],topm,pcbl; int covers;} GN;
+static int covers(U64 base,U64 len,U64 addr){return len>=LEN&&addr>=base&&addr-base<=len-LEN;}
+static int gn_audit(EFI_SYSTEM_TABLE *st,BOOT2 *b,GN *g,int verbose){OUT *o=st->ConOut;const U8 *r=ct_get(st,&acpi2g),*x,*f,*iv,*d;U64 a;
+ if(!r||!eq(r,"RSD PTR ",8)||r[15]<2||le(r+20,4)!=36||!checksum(r,20)||!checksum(r,36)){say(o,L"ACPI gate: RSDP mismatch.\r\n");return 0;}
+ x=(const U8*)le(r+24,8);if(!table_ok(x,"XSDT",36,65536)||(le(x+4,4)-36)%8){say(o,L"ACPI gate: XSDT mismatch.\r\n");return 0;}
+ f=xs_find(x,"FACP");iv=xs_find(x,"IVRS");if(!table_ok(f,"FACP",148,4096)||!table_ok(iv,"IVRS",sizeof(ref_ivrs),sizeof(ref_ivrs))||!eq(iv,ref_ivrs,sizeof(ref_ivrs))){say(o,L"ACPI gate: FADT or IVRS mismatch.\r\n");return 0;}
+ a=le(f+140,8);if(!a)a=le(f+40,4);d=(const U8*)a;if(!table_ok(d,"DSDT",107940,107940)||!eq(d+10,"LENOVOCB-01   ",14)){say(o,L"ACPI gate: DSDT header mismatch.\r\n");return 0;}
+ if(!eq(d+0x97b,ref_gnvs_prefix,sizeof(ref_gnvs_prefix))||!eq(d+0x987,ref_gnvs_suffix,sizeof(ref_gnvs_suffix))||!eq(d+0x25b5,ref_crs,sizeof(ref_crs))||!eq(d+0x498d,ref_ipu,sizeof(ref_ipu))){say(o,L"ACPI gate: DSDT AML reference mismatch.\r\n");return 0;}
+ a=le(d+0x983,4);if(!a||!nvs_ok(b,a,0x196)){say(o,L"ACPI gate: GNVS not in ACPI NVS descriptor.\r\n");return 0;}g->p=(volatile U8*)a;
+ g->mm64=vle(g->p+0x157,1);g->lowbase=vle(g->p+0x18e,4);g->lowlen=vle(g->p+0x192,4);g->topm=vle(g->p+0x18a,4);g->pcbl=vle(g->p+0x146,4);
+ if(verbose){status64(o,L"GNVS base = ",a);status64(o,L"MB32 = ",g->lowbase);status64(o,L"ML32 = ",g->lowlen);status64(o,L"TOPM = ",g->topm);status64(o,L"PCBL = ",g->pcbl);line(o,L"MM64 = ",(U32)g->mm64); }
+ int high=0;for(U32 i=0;i<2;i++){g->hbase[i]=vle(g->p+0x158+8*i,8);g->hmax[i]=vle(g->p+0x168+8*i,8);g->hlen[i]=vle(g->p+0x178+8*i,8);if(verbose){line(o,L"High index = ",i);status64(o,L"  Base = ",g->hbase[i]);status64(o,L"  Max  = ",g->hmax[i]);status64(o,L"  Len  = ",g->hlen[i]);}if(g->hlen[i]&&(g->hmax[i]<g->hbase[i]||g->hmax[i]-g->hbase[i]!=g->hlen[i]-1))return 0;if(covers(g->hbase[i],g->hlen[i],bases[1]))high=1;}
+ if(g->mm64!=1||g->lowbase!=0xc0000000||g->lowlen<0x1e00000||g->lowlen>0x20000000)return 0;
+ g->covers=covers(g->lowbase,g->lowlen,bases[0])&&high;
+ if(verbose)line(o,L"Candidate windows already in GNVS _CRS = ",g->covers);return 1;}
+static int same_gn(const GN *a,const GN *b){if(a->p!=b->p||a->mm64!=b->mm64||a->lowbase!=b->lowbase||a->lowlen!=b->lowlen||a->topm!=b->topm||a->pcbl!=b->pcbl||a->covers!=b->covers)return 0;for(U32 i=0;i<2;i++)if(a->hbase[i]!=b->hbase[i]||a->hmax[i]!=b->hmax[i]||a->hlen[i]!=b->hlen[i])return 0;return 1;}
+/* Single-USB layout: run from the Ubuntu live filesystem, with the original
+ * shim renamed to EFI/BOOT/SHIMX64.EFI. Never search internal disks or other
+ * volumes. These filename checks are layout heuristics, not authentication. */
+typedef struct FILEP FILEP;struct FILEP{U64 rev;EFI_STATUS(EFIAPI *Open)(FILEP*,FILEP**,CHAR16*,U64,U64);EFI_STATUS(EFIAPI *Close)(FILEP*);};
+typedef struct {U64 rev;EFI_STATUS(EFIAPI *OpenVolume)(void*,FILEP**);} FS;
+typedef struct {U32 rev;EFI_HANDLE parent;void *st;EFI_HANDLE device;} LI;
+_Static_assert(__builtin_offsetof(LI,device)==24,"Loaded Image protocol ABI");
+static int present(FILEP *r,CHAR16 *path){FILEP *f=0;if(r->Open(r,&f,path,1,0)||!f)return 0;return !f->Close(f);}
+static U32 usb_dp(const U8 *d){U32 pos=0;int usb=0;while(d&&pos<4096){U32 n=(U32)le(d+pos+2,2);if(n<4||n>4096-pos)return 0;if(d[pos]==0x7f)return d[pos+1]==0xff&&n==4&&usb?pos:0;if(d[pos]==3&&(d[pos+1]==5||d[pos+1]==15||d[pos+1]==16))usb=1;pos+=n;}return 0;}
+static int load_live(BOOT2 *b,EFI_HANDLE image,EFI_HANDLE *child,OUT *o){
+ LI *self=0,*loaded=0;FS *fs=0;FILEP *r=0;U8 *dp=0;U32 len;
+ FP fp=BFN(b,6,FP);HP hp=BFN(b,16,HP);
+ if(hp(image,&lig,(void**)&self)||!self||!self->device){say(o,L"Loaded image device unavailable.\r\n");return 0;}
+ if(hp(self->device,&dpg,(void**)&dp)||!(len=usb_dp(dp))){say(o,L"Image device is not a recognized USB device path.\r\n");return 0;}
+ if(hp(self->device,&fsg,(void**)&fs)||!fs||!fs->OpenVolume||fs->OpenVolume(fs,&r)||!r)return 0;
+ int shim=present(r,L"\\EFI\\BOOT\\SHIMX64.EFI"),grub=present(r,L"\\EFI\\BOOT\\GRUBX64.EFI");
+ int kernel=present(r,L"\\casper\\vmlinuz"),initrd=present(r,L"\\casper\\initrd"),cfg=present(r,L"\\boot\\grub\\grub.cfg");
+ if(r->Close(r))return 0;
+ line(o,L"Same USB SHIMX64.EFI = ",shim);line(o,L"Same USB GRUBX64.EFI = ",grub);
+ line(o,L"Same USB casper/vmlinuz = ",kernel);line(o,L"Same USB casper/initrd = ",initrd);line(o,L"Same USB boot/grub/grub.cfg = ",cfg);
+ if(!shim||!grub||!kernel||!initrd||!cfg)return 0;
+ static CHAR16 path[]=L"\\EFI\\BOOT\\SHIMX64.EFI";U32 node=4+sizeof(path);U8 *full=0;
+ if(BFN(b,5,AP)(4,len+node+4,(void**)&full)||!full)return 0;
+ for(U32 i=0;i<len;i++)full[i]=dp[i];full[len]=4;full[len+1]=4;full[len+2]=(U8)node;full[len+3]=(U8)(node>>8);for(U32 i=0;i<sizeof(path);i++)full[len+4+i]=((U8*)path)[i];full[len+node]=0x7f;full[len+node+1]=0xff;full[len+node+2]=4;full[len+node+3]=0;
+ EFI_STATUS s=BFN(b,22,LOAD)(0,image,full,0,0,child);fp(full);status64(o,L"LoadImage SHIMX64 = ",s);
+ if(s||!*child)return 0;
+ if(hp(*child,&lig,(void**)&loaded)||!loaded||loaded->device!=self->device){say(o,L"Child device mismatch.\r\n");return 0;}
+ return 1;
+}
+static int key_is(IN *in,CHAR16 wantkey){KEY k;EFI_STATUS s;if(!in||!in->ReadKeyStroke)return 0;do{s=in->ReadKeyStroke(in,&k);__asm__ volatile("pause");}while(s==ERR(6));return !s&&k.UnicodeChar==wantkey;}
+static int undo_addresses(const U32 *old,const U32 *bridge){if(!ep_safe(0))return 0;for(U32 i=0;i<4;i++)pci_write(0x80004200u+win_off[i],bridge[win_off[i]/4]);for(U32 j=6;j>0;j--)pci_write(EP_ID+0x10+4*(j-1),old[j-1]);for(U32 i=0;i<6;i++)if(pci_read(EP_ID+0x10+4*i)!=old[i])return 0;for(U32 i=0;i<4;i++)if(pci_read(0x80004200u+win_off[i])!=bridge[win_off[i]/4])return 0;return ep_safe(0);}
+static void halt_for_poweroff(OUT *o){say(o,L"POWER OFF. Do not boot another OS in this session.\r\n");for(;;)__asm__ volatile("pause");}
+EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,EFI_SYSTEM_TABLE *st){OUT *o=st->ConOut;IN *in=st->ConIn;BOOT2 *b=st->Boot;U32 a,bx,c,d;EFI_HANDLE child=0;RB *root=0;DXE *dx=get_dxe(st);GN gn={0};
+ U32 bridge[16],snap[2][64],captured[2]={0,0},attempted=0,passed=0,stop=0,held=0,matched=0,observed=0,bar_read[6]={0},win_read[4]={0};
+ const U32 old_bars[6]={0,0,0xc,0,0,0};int restored=1,rollback=1;EFI_STATUS rs[2]={ERR(6),ERR(6)},fs[2]={ERR(6),ERR(6)};MMIO_RESULT mm={0,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,ERR(6)};
+ say(o,L"\r\nLegionNPU 0.0.3-dev - GATED single-USB Ubuntu chainload\r\n");
+ if(!b||b->h.Signature!=0x56524553544f4f42ULL||b->h.HeaderSize<328||!b->p[4]||!b->p[5]||!b->p[6]||!b->p[16]||!b->p[22]||!b->p[23]||!b->p[25]||!b->p[36]||!b->p[37])goto pre_fail;
+ cpuid(0,&a,&bx,&c,&d);if(a<1||bx!=0x68747541||d!=0x69746e65||c!=0x444d4163)goto pre_fail;
+ cpuid(1,&a,&bx,&c,&d);if(a!=0x00a70f41||!(d&(1u<<5)))goto pre_fail;
+ if(!model_ok(b)){say(o,L"SMBIOS 82Y5 / MACN38WW check failed.\r\n");goto pre_fail;}say(o,L"SMBIOS / CPU matched.\r\n");
+ if(!topology()||bridge_cmd()!=7){say(o,L"PCI / SMN / TOM baseline mismatch.\r\n");goto pre_fail;}
+ if(!gn_audit(st,b,&gn,1)){say(o,L"Live ACPI / IVRS / GNVS gate failed.\r\n");goto pre_fail;}
+ if(!fabric_ok(st,&root)||!dx||!owns(dx,bases[0],0)||!owns(dx,bases[1],0)){say(o,L"Fabric or resource ownership gate failed.\r\n");goto pre_fail;}
+ if(!load_live(b,image,&child,o)){say(o,L"Expected SHIMX64.EFI, GRUBX64.EFI, casper and GRUB config on own USB volume.\r\n");goto pre_fail;}
+ say(o,L"Ubuntu loader preloaded. No target configuration writes yet.\r\n");
+ if(gn.covers)say(o,L"Mode: keep test BARs only if live GNVS covers both.\r\n");else say(o,L"Mode: enumeration handoff; restore test BARs/windows; Linux must allocate.\r\n");
+ say(o,L"EXPERIMENTAL: undocumented SMN writes and live OS handoff.\r\nBack up data first. Hangs/corruption possible. No GNVS writes, no MMIO writes or DMA commands.\r\nAt GRUB edit the Linux line: pci=realloc=on modprobe.blacklist=amdxdna\r\nAdd module_blacklist=amdxdna initcall_blacklist=amdxdna_pci_driver_init.\r\nDo not boot Windows, install Linux, mount internal drives or disable IOMMU.\r\nPress uppercase Y to begin; other key cancels.\r\n");if(!key_is(in,'Y'))goto pre_fail;
+ /* Recheck after file IO and user interaction. */
+ {GN now={0};if(!gn_audit(st,b,&now,0)||!same_gn(&now,&gn)||!topology()||bridge_cmd()!=7||!fabric_ok(st,&root))goto pre_fail;}
+ for(U32 i=0;i<16;i++)bridge[i]=pci_read(0x80004200u+4*i);
+ if(bridge[6]!=0x00070700u||bridge[7]!=0x000001f1u||bridge[8]!=0x0000fff0u||bridge[9]!=0x0001fff1u||bridge[10]!=0xffffffffu||bridge[11]!=0)goto pre_fail;
+ if(!reserve(dx,image,&held,rs)){status64(o,L"Reserve LOW = ",rs[0]);status64(o,L"Reserve HIGH = ",rs[1]);if(!release(dx,image,held,fs))halt_for_poweroff(o);goto pre_fail;}
+ say(o,L"GCD reservations acquired. Entering tested hardware sequence.\r\n");
+ if(!set_bridge_cmd(7,0)||bridge_cmd()!=0){stop=1;goto rollback_path;}
+ for(U32 i=0;i<5;i++){
+  if(bridge_cmd()!=0){stop=2;break;}attempted=i+1;if(!smn_change(i,0,&observed)){stop=3;break;}passed=i+1;
+  if(i>=3){if(!ep_safe(0)){stop=4;break;}for(U32 k=0;k<64;k++)snap[i-3][k]=pci_read(EP_ID+4*k);if(!ep_safe(0)){stop=5;break;}captured[i-3]=1;}
+ }
+ if(!stop){if(!captured[0]||!captured[1]||!ep_safe(0)||snap[1][2]!=0x11800000u||snap[1][3]!=0x00800000u||snap[1][11]!=0x15021022u||snap[1][40]!=0x0088c005u||snap[1][48]!=0x000f0011u)stop=7;
+ for(U32 k=0;k<6;k++)if(snap[1][4+k]!=old_bars[k])stop=7;for(U32 k=0;k<64;k++)if(snap[0][k]!=snap[1][k])stop=7;}
+ if(!stop&&!assign_restore(0,old_bars,bridge,bar_read,win_read,&matched,&restored,root,&mm,gn.covers))stop=8;
+ if(!stop&&(mm.stage!=4||mm.status||mm.value!=0x80000000u||matched!=10||!ep_safe(0)))stop=9;
+ line(o,L"SMN matched = ",passed);line(o,L"Address matched = ",matched);line(o,L"MMIO stage = ",mm.stage);status64(o,L"MMIO status = ",mm.status);line(o,L"PSP status = ",mm.value);line(o,L"Stop code = ",stop);
+ if(stop)goto rollback_path;
+ if(!gn.covers&&!restored){stop=10;goto rollback_path;}
+ /* Final user gate BEFORE StartImage. On cancellation, roll back. */
+ say(o,L"Hardware gates passed. Photograph this output.\r\nPress uppercase B to boot Ubuntu, other key rolls back.\r\nAt GRUB press e and add blacklist / realloc parameters before --- .\r\n");if(!key_is(in,'B')){stop=11;goto rollback_path;}
+ {GN now={0};if(!gn_audit(st,b,&now,0)||!same_gn(&now,&gn)||!ep_safe(0)||!owns(dx,bases[0],image)||!owns(dx,bases[1],image)){stop=12;goto rollback_path;}}
+ for(U32 i=0;i<5;i++)if(!read_smn(addr[i],&observed)||observed!=want[i]){stop=13;goto rollback_path;}
+ for(U32 i=0;i<6;i++)if(pci_read(EP_ID+0x10+4*i)!=(gn.covers?bar_want[i]:old_bars[i])){stop=14;goto rollback_path;}
+ for(U32 i=0;i<4;i++)if(pci_read(0x80004200u+win_off[i])!=(gn.covers?win_want[i]:bridge[win_off[i]/4])){stop=15;goto rollback_path;}
+ if(!gn.covers){if(!release(dx,image,held,fs))halt_for_poweroff(o);held=0;}
+ say(o,L"Handoff: endpoint visible, bridge and endpoint commands zero.\r\nStarting same-volume SHIMX64.EFI. Do not select any other OS.\r\n");
+ /* No rollback after StartImage: a child may have changed hardware or installed drivers. */
+ {U64 size=0;CHAR16 *exitdata=0;EFI_STATUS s=BFN(b,23,START)(child,&size,&exitdata);status64(o,L"Ubuntu loader returned = ",s);halt_for_poweroff(o);}
+ rollback_path:
+ line(o,L"Stopped before handoff, code = ",stop);
+ if(stop>=12){say(o,L"State changed after final confirmation; unsafe to restore stale snapshots.\r\n");halt_for_poweroff(o);}
+ if(attempted && bridge_cmd()!=0)halt_for_poweroff(o);
+ if(attempted>=4 && pci_read(EP_ID)!=0xffffffffu && !ep_safe(0))halt_for_poweroff(o);
+ if(!restored){if(!ep_safe(0)||!undo_addresses(old_bars,bridge))halt_for_poweroff(o);restored=1;}
+ for(U32 j=attempted;j>3;j--)if(!smn_change(j-1,1,&observed))rollback=0;
+ if(pci_read(EP_ID)!=0xffffffffu)rollback=0;
+ if(!read_smn(addr[3],&observed)||observed!=orig[3])rollback=0;if(!read_smn(addr[4],&observed)||observed!=orig[4])rollback=0;
+ if(rollback)for(U32 j=(attempted<3?attempted:3);j>0;j--)if(!smn_change(j-1,1,&observed))rollback=0;
+ if(!topology())rollback=0;
+ if(rollback&&bridge_cmd()!=7){if(bridge_cmd()!=0||!set_bridge_cmd(0,7))rollback=0;}
+ if(rollback&&held&&!release(dx,image,held,fs))rollback=0;
+ line(o,L"Rollback verified = ",rollback);if(rollback&&child)BFN(b,25,UNLOAD)(child);
+ halt_for_poweroff(o);
+ pre_fail:
+ if(child)BFN(b,25,UNLOAD)(child);say(o,L"Preflight stopped. No target configuration writes performed.\r\n");return ERR(7);
+}

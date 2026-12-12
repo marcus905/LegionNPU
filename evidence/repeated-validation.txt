@@ -1,0 +1,148 @@
+=== SYSTEM ===
+Linux ubuntu 7.0.0-30-generic #30-Ubuntu SMP PREEMPT_DYNAMIC Fri Jul 31 18:22:54 UTC 2026 x86_64 GNU/Linux
+BOOT_IMAGE=/casper/vmlinuz pci=realloc=on modprobe.blacklist=amdxdna --- quiet splash
+=== XRT ===
+System Configuration
+  OS Name              : Linux
+  Release              : 7.0.0-30-generic
+  Machine              : x86_64
+  CPU Cores            : 16
+  Memory               : 31267 MB
+  Distribution         : Ubuntu 26.04.1 LTS
+  GLIBC                : 2.43
+  Model                : 82Y5
+  BIOS Vendor          : LENOVO
+  BIOS Version         : MACN38WW
+  Processor            : AMD Ryzen 7 7840HS with Radeon 780M Graphics
+
+XRT
+  Version              : 2.21.75
+  virtio-pci Version   : 7.0.0-30-generic
+  amdxdna Version      : 7.0.0-30-generic
+  NPU Firmware Version : 1.5.5.391
+
+Device(s) Present
+|BDF             |Name          |
+|----------------|--------------|
+|[0000:07:00.1]  |RyzenAI-npu1  |
+
+=== PLATFORM ===
+
+------------------------------
+[0000:07:00.1] : RyzenAI-npu1
+------------------------------
+Platform
+  Name                   : RyzenAI-npu1
+  Power Mode             : Performance
+  Total Columns          : 5
+
+Estimated Power          : N/A
+
+=== IOMMU ===
+identity
+total 0
+lrwxrwxrwx 1 root root 0 Dec 11 15:18 0000:07:00.1 -> ../../../../devices/pci0000:00/0000:00:08.2/0000:07:00.1
+=== INTERRUPTS BEFORE ===
+=== VALIDATION RUN 1 ===
+Verbose: Enabling Verbosity
+Validate Device           : [0000:07:00.1]
+    Platform              : RyzenAI-npu1
+    Power Mode            : Performance
+-------------------------------------------------------------------------------
+Test 1 [0000:07:00.1]     : latency
+    Description           : Run end-to-end latency test
+
+    Details               : Average latency: 128.0 us
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Test 2 [0000:07:00.1]     : throughput
+    Description           : Run end-to-end throughput test
+
+    Details               : Average throughput: 17745.0 op/s
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Validation completed
+Exit status: 0
+=== VALIDATION RUN 2 ===
+Verbose: Enabling Verbosity
+Validate Device           : [0000:07:00.1]
+    Platform              : RyzenAI-npu1
+    Power Mode            : Performance
+-------------------------------------------------------------------------------
+Test 1 [0000:07:00.1]     : latency
+    Description           : Run end-to-end latency test
+
+    Details               : Average latency: 129.0 us
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Test 2 [0000:07:00.1]     : throughput
+    Description           : Run end-to-end throughput test
+
+    Details               : Average throughput: 17834.0 op/s
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Validation completed
+Exit status: 0
+=== VALIDATION RUN 3 ===
+Verbose: Enabling Verbosity
+Validate Device           : [0000:07:00.1]
+    Platform              : RyzenAI-npu1
+    Power Mode            : Performance
+-------------------------------------------------------------------------------
+Test 1 [0000:07:00.1]     : latency
+    Description           : Run end-to-end latency test
+
+    Details               : Average latency: 128.0 us
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Test 2 [0000:07:00.1]     : throughput
+    Description           : Run end-to-end throughput test
+
+    Details               : Average throughput: 17947.0 op/s
+    Test Status           : [PASSED]
+-------------------------------------------------------------------------------
+Validation completed
+Exit status: 0
+=== INTERRUPTS AFTER ===
+=== PACKAGE VERSIONS ===
+ii  libxrt-npu2                                1:2.21.75+dfsg-4                           amd64        Xilinx Runtime (XRT) NPU - runtime libraries
+ii  libxrt-utils                               1:2.21.75+dfsg-4                           amd64        Xilinx Runtime (XRT) - runtime -- utilities
+ii  libxrt-utils-npu                           1:2.21.75+dfsg-4                           amd64        Xilinx Runtime (XRT) NPU - runtime -- utilities
+ii  libxrt2                                    1:2.21.75+dfsg-4                           amd64        Xilinx Runtime (XRT) - runtime libraries
+ii  linux-firmware                             20260319.git217ca6e4.1ubuntu               all          Firmware for Linux kernel drivers (metapackage)
+ii  linux-firmware-amd-graphics                20260319.git217ca6e4-0ubuntu3.1            all          Firmware for AMD/ATI graphics
+ii  linux-firmware-amd-misc                    20260319.git217ca6e4-0ubuntu1.1            all          Firmware for AMD NPU accelerators
+ii  linux-firmware-broadcom-wireless           20260319.git217ca6e4-0ubuntu1.1            all          Firmware for Broadcom and Cypress Wi-Fi and Bluetooth adapters
+ii  linux-firmware-intel-graphics              20260319.git217ca6e4-0ubuntu2.1            all          Firmware for Intel graphics and IPU and VSC processors
+ii  linux-firmware-intel-misc                  20260319.git217ca6e4-0ubuntu1.2            all          Firmware for miscellaneous Intel devices and adapters
+ii  linux-firmware-intel-wireless              20260319.git217ca6e4-0ubuntu2.1            all          Firmware for Intel Wi-Fi and Bluetooth adapters
+ii  linux-firmware-marvell-prestera            20260319.git217ca6e4-0ubuntu1.2            all          Firmware for Marvell Prestera ASIC devices
+ii  linux-firmware-marvell-wireless            20260319.git217ca6e4-0ubuntu1.1            all          Firmware for Marvell and NXP Wi-Fi adapters
+ii  linux-firmware-mediatek                    20260319.git217ca6e4-0ubuntu1.2            all          Firmware for Mediatek Wi-Fi, Bluetooth, and Ethernet adapters and SoCs
+ii  linux-firmware-mellanox-spectrum           20260319.git217ca6e4-0ubuntu1.1            all          Firmware for Mellanox Spectrum switches
+ii  linux-firmware-misc                        20260319.git217ca6e4-0ubuntu2.2            all          Firmware for miscellaneous devices and adapters
+ii  linux-firmware-netronome                   20260319.git217ca6e4-0ubuntu1.1            all          Firmware for Netronome Ethernet adapters
+ii  linux-firmware-nvidia-graphics             20260319.git217ca6e4-0ubuntu1.1            all          Firmware for Nvidia graphics
+ii  linux-firmware-qlogic                      20260319.git217ca6e4-0ubuntu1.1            all          Firmware for QLogic SCSI, FC, and IB host bus and Ethernet adapters
+ii  linux-firmware-qualcomm-graphics           20260319.git217ca6e4-0ubuntu1.1            all          Firmware for Qualcomm graphics and video processors
+ii  linux-firmware-qualcomm-misc               20260319.git217ca6e4-0ubuntu2.1            all          Firmware for miscellaneous Qualcomm devices
+ii  linux-firmware-qualcomm-wireless           20260319.git217ca6e4-0ubuntu1.2            all          Firmware for Qualcomm and Atheros Wi-Fi and Bluetooth adapters
+ii  linux-firmware-realtek                     20260319.git217ca6e4-0ubuntu1.2            all          Firmware for Realtek Wi-Fi, Bluetooth, Ethernet and audio adapters
+=== KERNEL LOG ===
+[    0.000000] Command line: BOOT_IMAGE=/casper/vmlinuz pci=realloc=on modprobe.blacklist=amdxdna --- quiet splash
+[    0.025336] Kernel command line: BOOT_IMAGE=/casper/vmlinuz pci=realloc=on modprobe.blacklist=amdxdna --- quiet splash
+[    0.761464] pci 0000:07:00.1: [1022:1502] type 00 class 0x118000 PCIe Endpoint
+[    0.761498] pci 0000:07:00.1: BAR 0 [mem 0x00000000-0x0007ffff]
+[    0.761501] pci 0000:07:00.1: BAR 1 [mem 0x00000000-0x00001fff]
+[    0.761503] pci 0000:07:00.1: BAR 2 [mem 0x00000000-0x0003ffff 64bit pref]
+[    0.761506] pci 0000:07:00.1: BAR 4 [mem 0x00000000-0x0003ffff]
+[    0.761512] pci 0000:07:00.1: enabling Extended Tags
+[    0.775009] iommu: Default domain type: Translated
+[    0.822483] pci 0000:07:00.1: BAR 0 [mem 0xc1d00000-0xc1d7ffff]: assigned
+[    0.822491] pci 0000:07:00.1: BAR 2 [mem 0x860200000-0x86023ffff 64bit pref]: assigned
+[    0.822506] pci 0000:07:00.1: BAR 4 [mem 0xc1d80000-0xc1dbffff]: assigned
+[    0.822509] pci 0000:07:00.1: BAR 1 [mem 0xc1dc0000-0xc1dc1fff]: assigned
+[    0.824799] pci 0000:07:00.1: Adding to iommu group 28
+[  274.489613] amdxdna 0000:07:00.1: [drm] Load firmware amdnpu/1502_00/npu_7.sbin
+[  274.489627] amdxdna 0000:07:00.1: enabling device (0000 -> 0002)
+[  274.606274] [drm] Initialized amdxdna_accel_driver 0.7.0 for 0000:07:00.1 on minor 0
