@@ -23,6 +23,8 @@ Four XRT validation runs passed (128–129 us latency, 17,745–17,947 command o
 
 The source template omits 1,438 bytes of vendor-derived ACPI references. The generator reconstructs the original source using the user's own matching tables, validates all five range hashes and the exact source SHA-256, then the Makefile verifies the original EFI SHA-256. No prebuilt EFI or raw tables are distributed.
 
+**Reproducibility verified on 2026-12-12:** both the original text ACPI export and binary DSDT/IVRS inputs reconstructed the historical 35,847-byte C source and rebuilt the original 28,672-byte EFI with matching SHA-256. See [offline build evidence](evidence/build-verification.txt).
+
 Read [local build and verification](docs/build.md) and [Linux reproduction](docs/linux-testing.md). Only use a hash-matching artifact. Do not bypass checks.
 
 ## Safety

@@ -1,0 +1,46 @@
+# Offline reproducibility verification — 2026-12-12
+
+Build inputs retrieved from source-only repository commit 44f7cce46134a07914b66bcaca11dbd5800274e5.
+Local input file content verified against committed Git blob IDs:
+src/LegionNPU.c.in 151b1de48ae53db4776aa2bfeda8b8f31e38e481
+tools/prepare_source.py a42315439caaec8d58a7a26efd231c2cc5767166
+Makefile b6c10122cb65fd00062c5c4aa0f5231dd6d61675
+
+Toolchain:
+Swift 6.2.1 (swift-6.2.1-RELEASE), x86_64-unknown-linux-gnu
+clang 17.0.0, LLD 17.0.0
+LLVM commit 10999b6d034fe318f3d56c83bddb6572593a8bb0
+
+Original machine's ACPI export retained locally, not uploaded.
+Test 1: make verify ACPI_DUMP=<local text export>
+PASS: five reference hashes and source SHA-256 b0c64e79a1bed455ce97cbb4f0d5ebb6d15ea54e9f6f203bec64928243d8f4e5
+build/LegionNPU.efi: OK
+Source length: 35847 bytes
+EFI length: 28672 bytes
+EFI type: PE32+ executable for EFI (application), x86-64, 3 sections
+EFI SHA-256: 898408f982e0015ff602874e4909466da9bc8a4d50f7b5fdaa246d6bb3a89187
+
+Test 2: make verify DSDT=<local binary DSDT> IVRS=<local binary IVRS>
+PASS: five reference hashes and same source SHA-256
+build/LegionNPU.efi: OK
+EFI SHA-256 matches Test 1 and historical hardware-tested artifact.
+
+Reference range checks:
+ref_gnvs_prefix 8 a86d8d0188c515c47548f0bd6ef8ddb91ff66130b4828aa73a3e2fb81174d73d
+ref_gnvs_suffix 411 35f7297f6a68a16fdbb0b8d81206d84fc0650c54da22ab7f691f874287258caa
+ref_crs 384 9b9be8edd59d4fe40731991992f73a99361e7441439cd9597ef38a48e23834a9
+ref_ipu 227 b79c31c40aaf122011ea0f03882da84ad30d2df45b39122c80525911915d09b2
+ref_ivrs 408 be490d6150bf883fed200cbce0e260e146340328f28ba3065b3d7d49e38f92fb
+
+Negative test 1: flip one byte in a checked DSDT range, repair the ACPI checksum.
+STOP: ref_gnvs_prefix: SHA-256 mismatch; unsupported ACPI configuration
+Exit 1; stale output removed.
+Negative test 2: append a newline to the template, use original binary ACPI tables.
+STOP: reconstructed source SHA-256 mismatch
+Exit 1; no output written.
+
+GitHub Actions for the above source commit: success
+https://github.com/marcus905/LegionNPU/actions/runs/48984738722
+Generator unit tests, synthetic syntax-only compilation and numerical harness syntax all succeeded.
+
+This is a record of offline build checks, not a second hardware experiment. Neither the raw ACPI data, generated source nor generated executable is distributed. The original hardware results were recorded on 2026-12-11. No claim is made of independent hardware reproduction, Secure Boot or DMA isolation.
